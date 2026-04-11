@@ -1,7 +1,9 @@
 `timescale 1ns/1ps
 //
-// ILI9341 SPI: show 64x64 RGB565 image from on-chip ROM, centered on 240x320.
-// Companion file: img_rgb565.mem (4096 lines, one 4-digit hex word per line).
+// ILI9341 SPI: RGB565 from on-chip block ROM (* rom_style = "block" *).
+// Synthesis: 320x240 landscape (MADCTL MX|MV|BGR), img_santhosh_rgb565.mem
+//   (~1.23 Mbit BRAM — fits XC7A35T ~50x36Kb with margin).
+// FAST_SIM: 64x64 centered portrait, img_rgb565.mem (quick iverilog smoke).
 //
 
 module tft_img (
@@ -15,19 +17,26 @@ module tft_img (
     output reg rst_lcd
 );
 
+`ifdef FAST_SIM
     localparam integer IMG_W = 64;
     localparam integer IMG_H = 64;
-    localparam integer N_PIXELS = IMG_W * IMG_H;
-
-    // Centered on 240 x 320 (for IMG 64x64: col 88..151, row 128..191)
-    localparam integer COL_START = (240 - IMG_W) / 2;
-    localparam integer COL_END   = COL_START + IMG_W - 1;
-    localparam integer ROW_START = (320 - IMG_H) / 2;
-    localparam integer ROW_END   = ROW_START + IMG_H - 1;
+    localparam [7:0] MADCTL_VAL = 8'h48;
     localparam [15:0] SC_COL = 16'h0058;
     localparam [15:0] EC_COL = 16'h0097;
     localparam [15:0] SC_ROW = 16'h0080;
     localparam [15:0] EC_ROW = 16'h00BF;
+`else
+    localparam integer IMG_W = 320;
+    localparam integer IMG_H = 240;
+    // Landscape: CASET 0..319, RASET 0..239 (same 76_800 px as full portrait).
+    localparam [7:0] MADCTL_VAL = 8'h68;  // MX|MV|BGR; try 8'hE8 if mirrored
+    localparam [15:0] SC_COL = 16'h0000;
+    localparam [15:0] EC_COL = 16'h013F;
+    localparam [15:0] SC_ROW = 16'h0000;
+    localparam [15:0] EC_ROW = 16'h00EF;
+`endif
+
+    localparam integer N_PIXELS = IMG_W * IMG_H;
 
 `ifdef FAST_SIM
     localparam integer T_RST_HALF      = 500;
@@ -47,7 +56,11 @@ module tft_img (
     reg [15:0] img_rom [0:N_PIXELS-1];
 
     initial begin
+`ifdef FAST_SIM
         $readmemh("img_rgb565.mem", img_rom);
+`else
+        $readmemh("img_santhosh_rgb565.mem", img_rom);
+`endif
     end
 
     reg [7:0]  data;
@@ -55,7 +68,7 @@ module tft_img (
     reg        spi_busy;
     reg [7:0]  state;
     reg [31:0] delay;
-    reg [12:0] pix_cnt;
+    reg [16:0] pix_cnt;
 
     wire [15:0] pix_word = (pix_cnt < N_PIXELS) ? img_rom[pix_cnt] : 16'd0;
 
@@ -161,7 +174,7 @@ module tft_img (
                         state    <= 9;
                     end
                     9: begin
-                        data     <= 8'h48;
+                        data     <= MADCTL_VAL;
                         dc       <= 1;
                         bit_cnt  <= 7;
                         spi_busy <= 1;
