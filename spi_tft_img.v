@@ -1,0 +1,289 @@
+`timescale 1ns/1ps
+//
+// ILI9341 SPI: show 64x64 RGB565 image from on-chip ROM, centered on 240x320.
+// Companion file: img_rgb565.mem (4096 lines, one 4-digit hex word per line).
+//
+
+module tft_img (
+    input clk,
+    input rst,
+
+    output reg mosi,
+    output reg sclk,
+    output reg cs,
+    output reg dc,
+    output reg rst_lcd
+);
+
+    localparam integer IMG_W = 64;
+    localparam integer IMG_H = 64;
+    localparam integer N_PIXELS = IMG_W * IMG_H;
+
+    // Centered on 240 x 320 (for IMG 64x64: col 88..151, row 128..191)
+    localparam integer COL_START = (240 - IMG_W) / 2;
+    localparam integer COL_END   = COL_START + IMG_W - 1;
+    localparam integer ROW_START = (320 - IMG_H) / 2;
+    localparam integer ROW_END   = ROW_START + IMG_H - 1;
+    localparam [15:0] SC_COL = 16'h0058;
+    localparam [15:0] EC_COL = 16'h0097;
+    localparam [15:0] SC_ROW = 16'h0080;
+    localparam [15:0] EC_ROW = 16'h00BF;
+
+`ifdef FAST_SIM
+    localparam integer T_RST_HALF      = 500;
+    localparam integer T_SLPOUT_WAIT   = 1000;
+    localparam integer T_DISPON_WAIT   = 100;
+    wire tick = 1'b1;
+`else
+    localparam integer T_RST_HALF      = 5_000_000;
+    localparam integer T_SLPOUT_WAIT   = 10_000_000;
+    localparam integer T_DISPON_WAIT   = 1_000_000;
+    reg [7:0] div;
+    wire tick = (div == 0);
+    always @(posedge clk) div <= div + 1;
+`endif
+
+    (* rom_style = "block" *)
+    reg [15:0] img_rom [0:N_PIXELS-1];
+
+    initial begin
+        $readmemh("img_rgb565.mem", img_rom);
+    end
+
+    reg [7:0]  data;
+    reg [3:0]  bit_cnt;
+    reg        spi_busy;
+    reg [7:0]  state;
+    reg [31:0] delay;
+    reg [12:0] pix_cnt;
+
+    wire [15:0] pix_word = (pix_cnt < N_PIXELS) ? img_rom[pix_cnt] : 16'd0;
+
+    always @(posedge clk) begin
+        if (rst) begin
+            sclk     <= 0;
+            mosi     <= 0;
+            cs       <= 1;
+            dc       <= 0;
+            spi_busy <= 0;
+            bit_cnt  <= 0;
+            data     <= 0;
+            state    <= 0;
+            rst_lcd  <= 0;
+            delay    <= 0;
+            pix_cnt  <= 0;
+        end else begin
+            if (spi_busy && tick) begin
+                sclk <= ~sclk;
+
+                if (sclk == 0) begin
+                    mosi <= data[bit_cnt];
+                end else begin
+                    if (bit_cnt == 0) begin
+                        spi_busy <= 0;
+                        cs       <= 1;
+                    end else begin
+                        bit_cnt <= bit_cnt - 1;
+                    end
+                end
+            end
+
+            if (!spi_busy) begin
+                case (state)
+                    0: begin
+                        rst_lcd <= 0;
+                        delay   <= delay + 1;
+                        if (delay > T_RST_HALF) begin
+                            delay <= 0;
+                            state <= 1;
+                        end
+                    end
+                    1: begin
+                        rst_lcd <= 1;
+                        delay   <= delay + 1;
+                        if (delay > T_RST_HALF) begin
+                            delay <= 0;
+                            state <= 2;
+                        end
+                    end
+                    2: begin
+                        data     <= 8'h11;
+                        dc       <= 0;
+                        bit_cnt  <= 7;
+                        spi_busy <= 1;
+                        cs       <= 0;
+                        state    <= 3;
+                    end
+                    3: begin
+                        delay <= delay + 1;
+                        if (delay > T_SLPOUT_WAIT) begin
+                            delay <= 0;
+                            state <= 4;
+                        end
+                    end
+                    4: begin
+                        data     <= 8'h29;
+                        dc       <= 0;
+                        bit_cnt  <= 7;
+                        spi_busy <= 1;
+                        cs       <= 0;
+                        state    <= 5;
+                    end
+                    5: begin
+                        delay <= delay + 1;
+                        if (delay > T_DISPON_WAIT) begin
+                            delay <= 0;
+                            state <= 6;
+                        end
+                    end
+                    6: begin
+                        data     <= 8'h3A;
+                        dc       <= 0;
+                        bit_cnt  <= 7;
+                        spi_busy <= 1;
+                        cs       <= 0;
+                        state    <= 7;
+                    end
+                    7: begin
+                        data     <= 8'h55;
+                        dc       <= 1;
+                        bit_cnt  <= 7;
+                        spi_busy <= 1;
+                        cs       <= 0;
+                        state    <= 8;
+                    end
+                    8: begin
+                        data     <= 8'h36;
+                        dc       <= 0;
+                        bit_cnt  <= 7;
+                        spi_busy <= 1;
+                        cs       <= 0;
+                        state    <= 9;
+                    end
+                    9: begin
+                        data     <= 8'h48;
+                        dc       <= 1;
+                        bit_cnt  <= 7;
+                        spi_busy <= 1;
+                        cs       <= 0;
+                        state    <= 10;
+                    end
+                    // CASET: SC_COL .. EC_COL
+                    10: begin
+                        data     <= 8'h2A;
+                        dc       <= 0;
+                        bit_cnt  <= 7;
+                        spi_busy <= 1;
+                        cs       <= 0;
+                        state    <= 11;
+                    end
+                    11: begin
+                        data     <= SC_COL[15:8];
+                        dc       <= 1;
+                        bit_cnt  <= 7;
+                        spi_busy <= 1;
+                        cs       <= 0;
+                        state    <= 12;
+                    end
+                    12: begin
+                        data     <= SC_COL[7:0];
+                        dc       <= 1;
+                        bit_cnt  <= 7;
+                        spi_busy <= 1;
+                        cs       <= 0;
+                        state    <= 13;
+                    end
+                    13: begin
+                        data     <= EC_COL[15:8];
+                        dc       <= 1;
+                        bit_cnt  <= 7;
+                        spi_busy <= 1;
+                        cs       <= 0;
+                        state    <= 14;
+                    end
+                    14: begin
+                        data     <= EC_COL[7:0];
+                        dc       <= 1;
+                        bit_cnt  <= 7;
+                        spi_busy <= 1;
+                        cs       <= 0;
+                        state    <= 15;
+                    end
+                    // RASET: SC_ROW .. EC_ROW
+                    15: begin
+                        data     <= 8'h2B;
+                        dc       <= 0;
+                        bit_cnt  <= 7;
+                        spi_busy <= 1;
+                        cs       <= 0;
+                        state    <= 16;
+                    end
+                    16: begin
+                        data     <= SC_ROW[15:8];
+                        dc       <= 1;
+                        bit_cnt  <= 7;
+                        spi_busy <= 1;
+                        cs       <= 0;
+                        state    <= 17;
+                    end
+                    17: begin
+                        data     <= SC_ROW[7:0];
+                        dc       <= 1;
+                        bit_cnt  <= 7;
+                        spi_busy <= 1;
+                        cs       <= 0;
+                        state    <= 18;
+                    end
+                    18: begin
+                        data     <= EC_ROW[15:8];
+                        dc       <= 1;
+                        bit_cnt  <= 7;
+                        spi_busy <= 1;
+                        cs       <= 0;
+                        state    <= 19;
+                    end
+                    19: begin
+                        data     <= EC_ROW[7:0];
+                        dc       <= 1;
+                        bit_cnt  <= 7;
+                        spi_busy <= 1;
+                        cs       <= 0;
+                        state    <= 20;
+                    end
+                    20: begin
+                        data     <= 8'h2C;
+                        dc       <= 0;
+                        bit_cnt  <= 7;
+                        spi_busy <= 1;
+                        cs       <= 0;
+                        pix_cnt  <= 0;
+                        state    <= 21;
+                    end
+                    21: begin
+                        if (pix_cnt < N_PIXELS) begin
+                            data     <= pix_word[15:8];
+                            dc       <= 1;
+                            bit_cnt  <= 7;
+                            spi_busy <= 1;
+                            cs       <= 0;
+                            state    <= 22;
+                        end else
+                            state <= 23;
+                    end
+                    22: begin
+                        data     <= pix_word[7:0];
+                        dc       <= 1;
+                        bit_cnt  <= 7;
+                        spi_busy <= 1;
+                        cs       <= 0;
+                        pix_cnt  <= pix_cnt + 1;
+                        state    <= 21;
+                    end
+                    23: ;
+                    default: state <= 0;
+                endcase
+            end
+        end
+    end
+
+endmodule
