@@ -1,5 +1,3 @@
-`timescale 1ns/1ps
-
 module tft_red (
     input clk,          // 100 MHz
     input rst,
@@ -11,22 +9,20 @@ module tft_red (
     output reg rst_lcd
 );
 
-`ifdef FAST_SIM
-    localparam integer T_RST_HALF    = 500;
-    localparam integer T_SLPOUT_WAIT = 1000;
-    localparam integer T_DISPON_WAIT = 100;
-    localparam integer N_PIXELS      = 32;
+    localparam integer T_RST_HALF    = 500000;    // 50 ms
+    localparam integer T_SLPOUT_WAIT = 1200000;   // 120 ms
+    localparam integer T_DISPON_WAIT = 100000;    // 10 ms
+    localparam integer N_PIXELS      = 76800;   // reduce for sim
+//    reg div;
+//    always @(posedge clk) begin
+//        if (rst)
+//            div <= 0;
+//        else
+//            div <= div + 1;
+//    end
+    
+//    wire tick = (div == 0);
     wire tick = 1'b1;
-`else
-    localparam integer T_RST_HALF    = 5_000_000;
-    localparam integer T_SLPOUT_WAIT = 10_000_000;
-    localparam integer T_DISPON_WAIT = 1_000_000;
-    localparam integer N_PIXELS      = 76800;
-    reg [7:0] div;
-    wire tick = (div == 0);
-    always @(posedge clk) div <= div + 1;
-`endif
-
     reg [7:0] data;
     reg [3:0] bit_cnt;
     reg       spi_busy;
@@ -52,10 +48,12 @@ module tft_red (
         end else begin
             if (spi_busy && tick) begin
                 sclk <= ~sclk;
-
-                if (sclk == 0) begin
+            
+                if (sclk == 1) begin
+                    // falling edge → update data
                     mosi <= data[bit_cnt];
                 end else begin
+                    // rising edge → sampling happens here
                     if (bit_cnt == 0) begin
                         spi_busy <= 0;
                         cs       <= 1;
