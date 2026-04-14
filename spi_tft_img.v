@@ -86,14 +86,17 @@ module tft_img (
             delay    <= 0;
             pix_cnt  <= 0;
         end else begin
-            if (sclk == 1) begin
-                // falling edge ? update data
-                mosi <= data[bit_cnt];
+            if (spi_busy && tick) begin
+                sclk <= ~sclk;
+            
+                if (sclk == 1) begin
+                    // falling edge → update data
+                    mosi <= data[bit_cnt];
                 end else begin
-                // rising edge ? TFT samples
-                if (bit_cnt == 0) begin
-                    spi_busy <= 0;
-                    cs       <= 1;
+                    // rising edge → sampling happens here
+                    if (bit_cnt == 0) begin
+                        spi_busy <= 0;
+                        cs       <= 1;
                     end else begin
                         bit_cnt <= bit_cnt - 1;
                     end
