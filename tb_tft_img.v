@@ -11,6 +11,9 @@ module tb_tft_img;
     tft_img uut (
         .clk(clk),
         .rst(rst),
+        .touch_valid(1'b0),
+        .touch_x(12'd0),
+        .touch_y(12'd0),
         .mosi(mosi),
         .sclk(sclk),
         .cs(cs),

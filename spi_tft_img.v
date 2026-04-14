@@ -9,6 +9,9 @@
 module tft_img (
     input clk,
     input rst,
+    input touch_valid,
+    input [11:0] touch_x,
+    input [11:0] touch_y,
 
     output reg mosi,
     output reg sclk,
@@ -69,8 +72,17 @@ module tft_img (
     reg [7:0]  state;
     reg [31:0] delay;
     reg [16:0] pix_cnt;
+    reg [9:0]  pix_x;
+    reg [8:0]  pix_y;
+
+    reg [9:0]  touch_px;
+    reg [8:0]  touch_py;
 
     wire [15:0] pix_word = (pix_cnt < N_PIXELS) ? img_rom[pix_cnt] : 16'd0;
+    wire [10:0] dx = (pix_x >= touch_px) ? (pix_x - touch_px) : (touch_px - pix_x);
+    wire [9:0]  dy = (pix_y >= touch_py) ? (pix_y - touch_py) : (touch_py - pix_y);
+    wire touch_cross = (dx <= 10'd1 && dy <= 10'd14) || (dy <= 10'd1 && dx <= 11'd14);
+    wire [15:0] pix_word_fx = touch_cross ? 16'hFFFF : pix_word;
 
     always @(posedge clk) begin
         if (rst) begin
@@ -85,7 +97,17 @@ module tft_img (
             rst_lcd  <= 0;
             delay    <= 0;
             pix_cnt  <= 0;
+            pix_x    <= 0;
+            pix_y    <= 0;
+            touch_px <= 0;
+            touch_py <= 0;
         end else begin
+            if (touch_valid) begin
+                // Map 12-bit touch ADC space (0..4095) to active panel pixels.
+                touch_px <= (touch_x * IMG_W) >> 12;
+                touch_py <= (touch_y * IMG_H) >> 12;
+            end
+
             if (spi_busy && tick) begin
                 sclk <= ~sclk;
             
@@ -272,11 +294,13 @@ module tft_img (
                         spi_busy <= 1;
                         cs       <= 0;
                         pix_cnt  <= 0;
+                        pix_x    <= 0;
+                        pix_y    <= 0;
                         state    <= 21;
                     end
                     21: begin
                         if (pix_cnt < N_PIXELS) begin
-                            data     <= pix_word[15:8];
+                            data     <= pix_word_fx[15:8];
                             dc       <= 1;
                             bit_cnt  <= 7;
                             spi_busy <= 1;
@@ -286,12 +310,18 @@ module tft_img (
                             state <= 23;
                     end
                     22: begin
-                        data     <= pix_word[7:0];
+                        data     <= pix_word_fx[7:0];
                         dc       <= 1;
                         bit_cnt  <= 7;
                         spi_busy <= 1;
                         cs       <= 0;
                         pix_cnt  <= pix_cnt + 1;
+                        if (pix_x == (IMG_W - 1)) begin
+                            pix_x <= 0;
+                            pix_y <= pix_y + 1;
+                        end else begin
+                            pix_x <= pix_x + 1;
+                        end
                         state    <= 21;
                     end
                     23: ;
