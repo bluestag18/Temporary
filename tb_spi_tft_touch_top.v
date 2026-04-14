@@ -27,6 +27,7 @@ module tb_spi_tft_touch_top;
     reg  t_irq = 1'b1; // active low
 
     wire lcd_mosi, lcd_sclk, lcd_cs, lcd_dc, lcd_rst;
+    wire led_irq, led_touch;
 
     spi_tft_touch_top dut (
         .clk(clk),
@@ -40,7 +41,9 @@ module tb_spi_tft_touch_top;
         .lcd_sclk(lcd_sclk),
         .lcd_cs(lcd_cs),
         .lcd_dc(lcd_dc),
-        .lcd_rst(lcd_rst)
+        .lcd_rst(lcd_rst),
+        .led_irq(led_irq),
+        .led_touch(led_touch)
     );
 
     always #5 clk = ~clk;

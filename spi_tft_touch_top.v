@@ -16,12 +16,21 @@ module spi_tft_touch_top (
     output lcd_sclk,
     output lcd_cs,
     output lcd_dc,
-    output lcd_rst
+    output lcd_rst,
+
+    // Debug LEDs
+    output led_irq,
+    output led_touch
 );
 
     wire [11:0] touch_x;
     wire [11:0] touch_y;
     wire        touch_valid;
+    reg  [23:0] touch_led_cnt;
+
+    // Raw interrupt visibility: LED on when panel reports touch.
+    assign led_irq = ~t_irq;
+    assign led_touch = (touch_led_cnt != 24'd0);
 
     touch_controller u_touch (
         .clk(clk),
@@ -48,5 +57,17 @@ module spi_tft_touch_top (
         .dc(lcd_dc),
         .rst_lcd(lcd_rst)
     );
+
+    // Stretch one-cycle touch_valid pulse for visible LED feedback.
+    always @(posedge clk) begin
+        if (rst) begin
+            touch_led_cnt <= 24'd0;
+        end else if (touch_valid) begin
+            // ~167 ms at 100 MHz (adjust as needed for your board clock).
+            touch_led_cnt <= 24'd16_700_000;
+        end else if (touch_led_cnt != 24'd0) begin
+            touch_led_cnt <= touch_led_cnt - 24'd1;
+        end
+    end
 
 endmodule
